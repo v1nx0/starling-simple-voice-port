@@ -1,0 +1,15 @@
+[package]
+name = "generic_singleton"
+version = "0.5.3"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+autobins = false
+
+[lib]
+name = "generic_singleton"
+path = "src/lib.rs"
+
+[dependencies]
+anymap3 = { path = "../anymap3" }
+parking_lot = "0.12.1"

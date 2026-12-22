@@ -1,0 +1,23 @@
+[package]
+name = "easyfft"
+version = "0.4.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+autobins = false
+
+[lib]
+name = "easyfft"
+path = "src/lib.rs"
+
+[features]
+default = ["fallible"]
+fallible = []
+const-realfft = []
+
+[dependencies]
+array-init = { path = "../array-init" }
+generic_singleton = { path = "../generic_singleton" }
+num-complex = { path = "../num-complex" }
+realfft = { path = "../realfft" }
+rustfft = { path = "../rustfft" }

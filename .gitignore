@@ -1,0 +1,9 @@
+# Work notes and generated files
+PROMPT.md
+PLAN.md
+graphify-out/
+dist/
+target/
+.sunrise/
+*.log
+.env*

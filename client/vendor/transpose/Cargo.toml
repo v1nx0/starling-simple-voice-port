@@ -1,0 +1,15 @@
+[package]
+name = "transpose"
+version = "0.2.3"
+edition = "2015"
+license = "MIT OR Apache-2.0"
+publish = false
+autobins = false
+
+[lib]
+name = "transpose"
+path = "src/lib.rs"
+
+[dependencies]
+num-integer = { path = "../num-integer" }
+strength_reduce = { path = "../strength_reduce" }

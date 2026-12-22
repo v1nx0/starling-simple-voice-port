@@ -1,0 +1,23 @@
+[package]
+name = "mod-voicechat-client"
+version = "0.4.2"
+edition = "2024"
+
+[dependencies]
+sunrise-mod-api = { path = ".sunrise/sdk/api/crates/sunrise-mod-api" }
+log = "0.4"
+aes = "0.8"
+getrandom = "0.2"
+hmac = "0.12"
+sha2 = "0.10"
+uuid = "1"
+cpal = "0.16"
+# The talk button (talk.rs), at the versions cpal uses. Not under [target]: Starling's build drops that.
+jni = "0.21.1"
+ndk-context = "0.1.1"
+serde_json = "1"
+# Not on the build service, which has no network: carried in vendor/ (tools/vendor.py).
+rusty-opus = { path = "vendor/rusty-opus" }
+aes-gcm = { path = "vendor/aes-gcm" }
+nnnoiseless = { path = "vendor/nnnoiseless" }
+realfft = { path = "vendor/realfft" }

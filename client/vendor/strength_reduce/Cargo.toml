@@ -1,0 +1,13 @@
+[package]
+name = "strength_reduce"
+version = "0.2.4"
+edition = "2015"
+license = "MIT OR Apache-2.0"
+publish = false
+autobins = false
+
+[lib]
+name = "strength_reduce"
+path = "src/lib.rs"
+
+[dependencies]

@@ -1,0 +1,17 @@
+[package]
+name = "rusty-opus"
+version = "1.2.1"
+edition = "2024"
+license = "BSD-3-Clause"
+publish = false
+autobins = false
+
+[lib]
+name = "rusty_opus"
+path = "src/lib.rs"
+
+[features]
+profile = []
+research = []
+
+[dependencies]

@@ -1,0 +1,17 @@
+[package]
+name = "realfft"
+version = "3.5.1"
+edition = "2018"
+license = "MIT"
+publish = false
+autobins = false
+
+[lib]
+name = "realfft"
+path = "src/lib.rs"
+
+[features]
+default = ["rustfft/default"]
+
+[dependencies]
+rustfft = { path = "../rustfft" }

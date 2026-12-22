@@ -1,0 +1,26 @@
+[package]
+name = "rustfft"
+version = "6.4.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+autobins = false
+
+[lib]
+name = "rustfft"
+path = "src/lib.rs"
+
+[features]
+default = ["avx", "sse", "neon"]
+avx = []
+sse = []
+neon = []
+wasm_simd = []
+
+[dependencies]
+num-complex = { path = "../num-complex" }
+num-integer = { path = "../num-integer" }
+num-traits = "0.2"
+primal-check = { path = "../primal-check" }
+strength_reduce = { path = "../strength_reduce" }
+transpose = { path = "../transpose" }

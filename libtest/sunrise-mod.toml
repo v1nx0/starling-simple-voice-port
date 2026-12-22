@@ -1,0 +1,13 @@
+id = "voicelibtest"
+name = "Voice chat library test"
+version = "0.1.0"
+description = "Checks that the libraries, microphone and speaker our voice chat needs work in Starling."
+authors = []
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+# Starling v0.9.3's own commit.
+sunrise = "e8f7d1528fd3384287110e52b62f770e0bae0df6"
