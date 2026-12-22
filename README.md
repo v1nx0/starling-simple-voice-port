@@ -4,15 +4,71 @@ An unofficial voice chat client for [Starling](https://github.com/JuanLuci/starl
 
 It isn't made, checked or supported by the author of Simple Voice Chat. Please don't send them bug reports about it.
 
+<p align="center"><img src="docs/game.png" width="800" alt="In the game: holding the green talk button while standing next to another player"></p>
+
 ## What it does
 
 - Works with Simple Voice Chat servers 2.4, 2.5, 2.6 and 2.7. It picks the right version by itself.
 - Push to talk with a button on the screen, or voice activation.
-- A menu button on the screen. You can move and resize both buttons.
 - Groups, with or without a password, and group invites.
 - Volume for each player and for each kind of server sound.
 - Noise suppression, automatic microphone gain and 3D sound.
 - Recording to MP3, when the server allows it.
+
+## Buttons on the screen
+
+![The talk button and the menu button, normal and pressed](docs/buttons.png)
+
+Hold the microphone button to talk. It turns green while you talk and gets a red line when you are muted. The speaker button opens the voice menu.
+
+You can move both buttons, change their size or hide them, in **Settings > Screen Buttons**:
+
+<p align="center"><img src="docs/button-editor.png" width="700" alt="The button editor: tap where the button should go, and change its size"></p>
+
+## The voice menu
+
+<img src="docs/menu.png" width="420" alt="The voice menu">
+
+| Button | What it does |
+|---|---|
+| Microphone | Mutes or unmutes you |
+| Speaker | Turns all voice chat sound off or on |
+| Sliders | Opens the volume of each player and server sound |
+| Red dot | Starts or stops a recording, when the server allows it |
+| Eye | Shows or hides the voice chat icons |
+| Red X | Closes the menu |
+
+## Settings
+
+<img src="docs/settings.png" width="480" alt="The settings page">
+
+| Setting | What it does |
+|---|---|
+| Voice Chat Volume | How loud everyone is |
+| Gain | Makes your microphone louder or quieter, by itself or by hand |
+| Noise Suppression | Removes background noise from your microphone |
+| Activation Method | Push to talk, or talk whenever the microphone hears you |
+| Crossed-out microphone and green bar | Tests your microphone: you hear yourself and see how loud you are |
+| 3D Audio | Lets you hear which side a voice comes from |
+| Select Microphone, Select Speaker | Which microphone and speaker to use |
+| Screen Buttons | Moves, resizes or hides the buttons on the screen |
+| Icons | Switches between the new and the old icons |
+
+## Groups and volumes
+
+People in the same group hear each other from anywhere. A lock means the group has a password.
+
+| Group list | New group | Volume of each player |
+|---|---|---|
+| <img src="docs/groups.png" width="260" alt="The group list"> | <img src="docs/create-group.png" width="260" alt="Making a group with a password"> | <img src="docs/volumes.png" width="260" alt="The volume of each player"> |
+
+## Icons
+
+![The new icons](docs/icons-new.png)
+
+Do you like the older look more? Change **Icons** to Old in the settings:
+
+![The old icons](docs/icons-old.png)
 
 ## Install
 
@@ -43,10 +99,11 @@ python -I tools/pack.py client dist/voicechat_client.smod
 | `libtest` | A small test mod: checks the libraries, microphone and speaker on a phone |
 | `tools` | Scripts that pack and check the mod |
 
-## Licenses
+## License
+
+The code and pictures made for this project are under the [MIT License](LICENSE). These parts are not:
 
 - Simple Voice Chat is "All Rights Reserved" by Max Henkel. This project is a separate program written in Rust that speaks the same network protocol, with its own code and pictures. Setting names, translation keys and many short button labels are the same.
 - The libraries in `client/vendor` and `libtest/vendor` keep their own licenses, found in their folders.
 - The MP3 code in `client/src/mp3` is based on rusty_mp3 (Apache 2.0, see `client/src/mp3/license.rs`).
 - The automatic gain control is a port of SpeexDSP's (BSD, see [SPEEXDSP-LICENSE.txt](SPEEXDSP-LICENSE.txt)).
-- No license has been chosen for the rest of the code yet.
