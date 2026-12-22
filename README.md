@@ -77,12 +77,13 @@ You need Starling 0.9.3 (Minecraft 26.3).
 1. Download `voicechat_client.smod` from the [latest release](../../releases/latest). If your phone saves it as a `.zip`, rename it so it ends in `.smod`.
 2. In Starling, open **Mods** and import the file.
 3. Turn the mod on, press **Compile** and wait a few minutes.
-4. Restart the game, join a server with voice chat, and allow the microphone.
+4. Restart the game and join a server with voice chat.
+5. When your phone asks "Allow Starling to record audio?", press **While using the app**.
 
 ## Good to know
 
 - There is no invite button yet. Type `/voicechat invite NAME` in the chat instead.
-- If nobody hears you, check that Starling is allowed to use the microphone.
+- If nobody hears you, check that Starling is allowed to use the microphone: in your phone's settings, open Apps > Starling > Permissions > Microphone. Voice chat starts using it right away.
 
 ## Build the .smod yourself
 

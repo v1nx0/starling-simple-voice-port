@@ -181,7 +181,7 @@ pub fn other_rect((at, size): ([f32; 2], f32), screen: [f32; 2]) -> [f32; 4] {
 }
 
 #[cfg(target_os = "android")]
-pub use touch::{clicked, pressed, show, shown};
+pub use touch::{ask_mic, clicked, mic_allowed, pressed, show, shown};
 
 #[cfg(not(target_os = "android"))]
 mod other {
@@ -196,9 +196,13 @@ mod other {
     pub fn clicked(_: Button) -> bool {
         false
     }
+    pub fn mic_allowed() -> bool {
+        true
+    }
+    pub fn ask_mic() {}
 }
 #[cfg(not(target_os = "android"))]
-pub use other::{clicked, pressed, show, shown};
+pub use other::{ask_mic, clicked, mic_allowed, pressed, show, shown};
 
 #[cfg(target_os = "android")]
 mod touch {
@@ -291,6 +295,36 @@ mod touch {
         let Some(area) = &mut areas[b as usize] else { return false };
         let now = ask(area, "isChecked").unwrap_or(area.checked);
         std::mem::replace(&mut area.checked, now) != now
+    }
+
+    const RECORD_AUDIO: &str = "android.permission.RECORD_AUDIO";
+
+    /// Whether Android lets the app use the microphone; true when it can't be asked.
+    pub fn mic_allowed() -> bool {
+        java("microphone permission", |env| {
+            // A frame of its own: the game's thread never returns to Java, which would free these.
+            env.with_local_frame(8, |env| {
+                // SAFETY: the application, which Starling keeps for as long as the process runs.
+                let app = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
+                let name = env.new_string(RECORD_AUDIO)?;
+                env.call_method(&app, "checkSelfPermission", "(Ljava/lang/String;)I", &[(&name).into()])?.i()
+            })
+        }) != Some(-1) // PERMISSION_DENIED
+    }
+
+    /// Android's own question. Starling 0.9.3 asks only for builds made as one library, not for a
+    /// mod from its store.
+    pub fn ask_mic() {
+        java("ask for the microphone", |env| {
+            env.with_local_frame(64, |env| -> jni::errors::Result<()> {
+                let activity = activity(env)?;
+                let name = env.new_string(RECORD_AUDIO)?;
+                let names = env.new_object_array(1, "java/lang/String", &name)?;
+                const REQUEST: i32 = 0x5643; // Starling's own are 1 to 3
+                env.call_method(&activity, "requestPermissions", "([Ljava/lang/String;I)V", &[(&names).into(), JValue::Int(REQUEST)])?;
+                Ok(())
+            })
+        });
     }
 
     /// The game's screen. Starling gives mods only the application, so this asks Android's list of

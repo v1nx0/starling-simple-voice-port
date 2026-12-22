@@ -131,6 +131,7 @@ struct Client {
     talk_pressed: bool,
     /// And the menu button.
     menu_pressed: bool,
+    mic_permission: MicPermission,
     /// The window had focus last tick.
     was_focused: bool,
     /// The voice connection dropped: joining voice again isn't joining a world.
@@ -532,11 +533,76 @@ fn touch_buttons(host: &mut dyn ClientHost, c: &mut Client) -> bool {
     crate::talk::show(TouchButton::Talk, playing && connected && cfg.activation == crate::config::Activation::Ptt && cfg.onboarding_finished && !cfg.disabled);
     crate::talk::save(&host.instance_dir());
     let pressed = crate::talk::pressed(TouchButton::Talk);
-    if pressed && !std::mem::replace(&mut c.talk_pressed, pressed) && muted {
-        overlay(host, "message.voicechat.talk_muted");
+    if pressed && !std::mem::replace(&mut c.talk_pressed, pressed) {
+        if muted {
+            overlay(host, "message.voicechat.talk_muted");
+        }
+        c.mic_permission.ask_again();
     }
     c.talk_pressed = pressed;
     pressed
+}
+
+/// Android's permission for the microphone, looked at once a second until we have it.
+#[derive(Default, PartialEq)]
+enum MicPermission {
+    #[default]
+    Unknown,
+    /// Android's question was asked then.
+    Asked(std::time::Instant),
+    /// Refused, and the player was told where to allow it.
+    Refused(std::time::Instant),
+    Allowed,
+}
+
+impl MicPermission {
+    /// The player wants to talk: refused, it is asked once more (Android stops showing it after two).
+    fn ask_again(&mut self) {
+        if matches!(self, Self::Refused(_)) {
+            *self = Self::Unknown;
+        }
+    }
+}
+
+/// Asks for the microphone once voice chat or a mic test needs it, and opens it as soon as it is allowed.
+fn mic_permission(host: &mut dyn ClientHost, c: &mut Client) {
+    use MicPermission::{Allowed, Asked, Refused, Unknown};
+    let now = std::time::Instant::now();
+    let since = match c.mic_permission {
+        Allowed => return,
+        Unknown => None,
+        Asked(at) | Refused(at) => Some(now - at),
+    };
+    // Android's question takes the focus: wait until it is gone.
+    if (c.session.is_none() && c.mic_test.is_none()) || !host.window_focused() || since.is_some_and(|s| s.as_secs() < 1) {
+        return;
+    }
+    if crate::talk::mic_allowed() {
+        c.mic_permission = Allowed;
+        if since.is_some() {
+            log::info!("The microphone is allowed now");
+            c.restart_audio();
+            if c.mic_test.take().is_some() {
+                c.mic_test = start_mic_test(c);
+            }
+        }
+        return;
+    }
+    c.mic_permission = match c.mic_permission {
+        Unknown => {
+            log::info!("Asking Android for the microphone");
+            crate::talk::ask_mic();
+            Asked(now)
+        }
+        // Android may take a moment to show the question.
+        Asked(at) if now - at < std::time::Duration::from_secs(3) => return,
+        Asked(_) => {
+            log::warn!("The microphone is not allowed");
+            chat_error(host, "message.voicechat.microphone_not_allowed", "");
+            Refused(now)
+        }
+        _ => Refused(now),
+    };
 }
 
 /// The mouse buttons held now, one bit per GLFW button.
@@ -925,6 +991,7 @@ impl Hooks for VoicechatClientMod {
                 return;
             }
             crate::screen::OLD_ICONS.store(c.config(host).old_icons, Relaxed);
+            mic_permission(host, c);
             let talking = touch_buttons(host, c);
             let near = std::mem::take(&mut c.near_players);
             c.poll_connecting();
@@ -952,7 +1019,10 @@ impl Hooks for VoicechatClientMod {
                 log::warn!("No voice chat secret after {SECRET_TRIES} tries: the server has no voice chat, or drops our packets");
             }
             for (key, detail) in std::mem::take(&mut *crate::audio::ERRORS.lock().unwrap_or_else(|e| e.into_inner())) {
-                chat_error(host, key, &detail);
+                // Not allowed yet: `mic_permission` asks, and says so if it is refused.
+                if key != "message.voicechat.microphone_unavailable" || crate::talk::mic_allowed() {
+                    chat_error(host, key, &detail);
+                }
             }
             let mut changed = false;
             // Clicks also count auto-repeats; a press counts once, a tap shorter than a tick included.
@@ -1147,6 +1217,9 @@ impl Hooks for VoicechatClientMod {
             }
             if toggle_test {
                 c.mic_test = if c.mic_test.is_some() { None } else { start_mic_test(c) };
+                if c.mic_test.is_some() {
+                    c.mic_permission.ask_again();
+                }
             }
             if let (Some((t, _)), Some(mic)) = (&c.mic_test, c.mic_settings()) {
                 *t.shared.mic.lock().unwrap_or_else(|e| e.into_inner()) = mic;

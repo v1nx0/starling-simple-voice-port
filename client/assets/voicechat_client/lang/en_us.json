@@ -122,6 +122,7 @@
   "message.voicechat.touch_buttons.reset": "Reset",
   "message.voicechat.touch_buttons.done": "Done",
   "message.voicechat.talk_muted": "Your microphone is muted",
+  "message.voicechat.microphone_not_allowed": "Starling isn't allowed to use the microphone, so nobody can hear you. Allow it in your phone's settings: Apps > Starling > Permissions > Microphone",
   "message.voicechat.talk_voice_activation": "Push to talk is off: change Activation Method in the voice chat settings",
   "message.voicechat.onboarding.ptt.title": "Choose Push to Talk Keybind",
   "message.voicechat.onboarding.ptt.description": "Hold the talk button on the screen while you speak. With a keyboard, hold this key.",
