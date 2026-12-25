@@ -1,0 +1,50 @@
+name = "Simple Voice Port"
+summary = "Unofficial voice chat client for servers running Simple Voice Chat 2.4 to 2.7, with touch buttons for phones."
+description = """
+Talk to players near you on servers that run Simple Voice Chat. This is an independent port made for Starling on Android. It isn't made, checked or supported by the author of Simple Voice Chat.
+
+What it does:
+
+- Works with Simple Voice Chat servers 2.4, 2.5, 2.6 and 2.7, and picks the right version by itself.
+- Push to talk with a button on the screen, or voice activation.
+- Groups, with or without a password, and group invites.
+- Volume for each player and for each kind of server sound.
+- Noise suppression, automatic microphone gain and 3D sound.
+- Recording to MP3, when the server allows it.
+- Screen buttons you can move, resize or hide, and two icon styles.
+
+Good to know:
+
+- On Android it asks for the microphone the first time you join a server with voice chat. Your voice goes only to the voice server of the Minecraft server you are on.
+- It is a client mod: it joins servers that run Simple Voice Chat and doesn't host voice chat itself.
+- Menus are in English only.
+"""
+categories = ["social"]
+
+[[screenshots]]
+path = "page/game.png"
+caption = "Holding the talk button next to another player."
+
+[[screenshots]]
+path = "page/menu.png"
+caption = "The voice menu."
+
+[[screenshots]]
+path = "page/settings.png"
+caption = "The settings."
+
+[[screenshots]]
+path = "page/buttons.png"
+caption = "The talk and menu buttons, normal and pressed."
+
+[[screenshots]]
+path = "page/button-editor.png"
+caption = "Moving and resizing the screen buttons."
+
+[[screenshots]]
+path = "page/create-group.png"
+caption = "Creating a voice group."
+
+[[screenshots]]
+path = "page/icons-new.png"
+caption = "The new icon style."

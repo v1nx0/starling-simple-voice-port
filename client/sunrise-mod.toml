@@ -2,7 +2,10 @@ id = "voicechat_client"
 name = "Voice Chat (client, Simple Voice Chat compatible)"
 version = "0.4.2"
 description = "Proximity voice chat client for Starling. Talks to any server running Simple Voice Chat 2.4 to 2.7 (compatibility versions 17 to 21) or this port's server mod."
-authors = []
+authors = ["v1nx0"]
+license = "MIT AND BSD-3-Clause AND Apache-2.0"
+homepage = "https://github.com/v1nx0/starling-simple-voice-port"
+issues = "https://github.com/v1nx0/starling-simple-voice-port/issues"
 api = "0.2"
 # Client only, like SVC's client: it never blocks joining a server that lacks it.
 side = "client"
@@ -10,5 +13,5 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-# Starling v0.9.3's own commit.
-sunrise = "e8f7d1528fd3384287110e52b62f770e0bae0df6"
+# Sunrise dev-2026-12-02: a listed release needs a build with a public SDK, which Starling's own has not.
+sunrise = "814d486a73389a36d02a4e5b1e04e43edd13a439"
