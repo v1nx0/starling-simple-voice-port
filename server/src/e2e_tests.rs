@@ -40,7 +40,8 @@ impl Game for FakeGame {
     fn overlay_message(&mut self, _: Uuid, t: Component) {
         self.feedback.push(t.key().to_owned());
     }
-    fn kick(&mut self, p: Uuid, _: Component) {
+    fn kick(&mut self, p: Uuid, reason: Component) {
+        self.feedback.push(reason.key().to_owned());
         self.kicked.push(p);
     }
     fn feedback(&mut self, _: Source, t: Component, _: bool) {

@@ -404,6 +404,20 @@ fn garbage_from_every_version_hurts_nobody() {
 }
 
 #[test]
+fn a_server_that_requires_voice_chat_says_which_versions_work() {
+    for (old, needed) in [(true, "2.4.x to 2.7.x"), (false, "2.7.x")] {
+        let mut w = World::new(&format!("force{old}"), &format!("force_voice_chat=true\nlogin_timeout=100\nbackwards_compatibility={old}\n"));
+        w.login(id(0), 0.0, 21);
+        w.game.players.push(id(1));
+        w.voice.on_player_logged_in(&mut w.game, id(1));
+        std::thread::sleep(Duration::from_millis(150));
+        w.tick();
+        assert_eq!(w.game.kicked, [id(1)], "only who has no voice chat");
+        assert_eq!(w.game.feedback.last().unwrap(), &format!("This server requires Simple Voice Chat {needed} for voice chat"));
+    }
+}
+
+#[test]
 fn only_the_flooder_is_kicked() {
     for (i, v) in VERSIONS.iter().enumerate() {
         let mut w = World::new(&format!("flood{v}"), "");

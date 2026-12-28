@@ -80,6 +80,36 @@ You need Starling 0.9.3 (Minecraft 26.3).
 4. Restart the game and join a server with voice chat.
 5. When your phone asks "Allow Starling to record audio?", press **While using the app**.
 
+## Voice chat in your own world (LAN)
+
+There is a second mod, **Voice Chat (server + LAN)**. It gives voice chat to the worlds you open to LAN in Starling.
+
+| Who | Mods |
+|---|---|
+| The player who opens the world | `voicechat_client.smod` and `voicechat_server_lan.smod` |
+| Everyone who joins | Only `voicechat_client.smod`, or Simple Voice Chat 2.4 to 2.7 |
+
+1. Install both mods like above, and press **Compile** once.
+2. Open your world, then **World Options > LAN: ON > Apply Changes**.
+3. Your friends join from the same Wi-Fi. Voice chat connects by itself.
+
+- Stay in the game while friends play. Android stops the whole world a few seconds after you leave Starling, and it goes on when you come back.
+- Voice uses its own UDP port, a new one each time. A tunnel that only carries the game's port won't carry voice.
+
+## Voice chat on a server
+
+The same `voicechat_server_lan.smod` also works on a standalone **Sunrise server**. Players join with `voicechat_client.smod` or Simple Voice Chat 2.4 to 2.7.
+
+It does not run on Paper, Spigot, Fabric or other Java servers. Use the original [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) there. This client mod works with it.
+
+1. Build the server's engine with the mod inside, from this repository's `server` folder, as [Sunrise's guide](https://github.com/sunrise-org/sunrise/blob/main/docs/hosting.md#native-server-export) shows.
+2. Open UDP port **24454** in your firewall or router, next to the game's own port.
+3. Start the server once. Its voice settings are then in `config/voicechat/voicechat-server.properties`.
+
+- If your host gives you only one port, set `port=-1` there: voice then uses the game's port number, over UDP.
+- `backwards_compatibility=false` lets only Simple Voice Chat 2.7 in.
+- `force_voice_chat=true` kicks players who have no voice chat.
+
 ## Good to know
 
 - There is no invite button yet. Type `/voicechat invite NAME` in the chat instead.
@@ -91,11 +121,13 @@ You need Python. This packs the source; Starling compiles it when you press Comp
 
 ```
 python -I tools/pack.py client dist/voicechat_client.smod
+python -I tools/pack.py server dist/voicechat_server_lan.smod
 ```
 
 | Folder | What is in it |
 |---|---|
-| `client` | The mod |
+| `client` | The voice chat mod |
+| `server` | The server + LAN mod |
 | `client/vendor` | Libraries that Starling's build service doesn't have |
 | `libtest` | A small test mod: checks the libraries, microphone and speaker on a phone |
 | `tools` | Scripts that pack and check the mod |
@@ -105,6 +137,6 @@ python -I tools/pack.py client dist/voicechat_client.smod
 The code and pictures made for this project are under the [MIT License](LICENSE). These parts are not:
 
 - Simple Voice Chat is "All Rights Reserved" by Max Henkel. This project is a separate program written in Rust that speaks the same network protocol, with its own code and pictures. Setting names, translation keys and many short button labels are the same.
-- The libraries in `client/vendor` and `libtest/vendor` keep their own licenses, found in their folders.
+- The libraries in `client/vendor`, `server/vendor` and `libtest/vendor` keep their own licenses, found in their folders.
 - The MP3 code in `client/src/mp3` is based on rusty_mp3 (Apache 2.0, see `client/src/mp3/license.rs`).
 - The automatic gain control is a port of SpeexDSP's (BSD, see [SPEEXDSP-LICENSE.txt](SPEEXDSP-LICENSE.txt)).

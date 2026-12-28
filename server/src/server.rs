@@ -661,7 +661,7 @@ impl Voice {
         };
         for p in due {
             if game.player_name(p).is_some() {
-                let msg = format_s(&self.translations.force_voicechat_kick_message, &[MOD_NAME, MOD_VERSION]);
+                let msg = format_s(&self.translations.force_voicechat_kick_message, &[MOD_NAME, if self.config.backwards_compatibility { "2.4.x to 2.7.x" } else { MOD_COMPATIBLE_VERSION }]);
                 game.kick(p, Component::literal(&msg));
             }
         }
