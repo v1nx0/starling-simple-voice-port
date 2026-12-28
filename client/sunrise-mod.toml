@@ -1,6 +1,6 @@
 id = "voicechat_client"
 name = "Voice Chat (client, Simple Voice Chat compatible)"
-version = "0.4.2"
+version = "0.4.3"
 description = "Proximity voice chat client for Starling. Talks to any server running Simple Voice Chat 2.4 to 2.7 (compatibility versions 17 to 21) or this port's server mod."
 authors = ["v1nx0"]
 license = "MIT AND BSD-3-Clause AND Apache-2.0"

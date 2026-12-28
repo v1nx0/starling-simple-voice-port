@@ -1335,8 +1335,10 @@ impl Hooks for VoicechatClientMod {
         flow(with_ui(&*host, |ui, _| ui.key(&*host, key)))
     }
 
+    // `host` is named for Starling's API repair (tools/android_compat/fixes.py), which passes it to `entity()`'s successor.
+    #[allow(unused_variables)]
     fn player_tick_pre(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
-        if let mod_api::HostSide::Client(_) = host {
+        if let mod_api::HostSide::Client(host) = host {
             with_client(|c| c.near_players.insert(Uuid::from_u128(event.player.uuid()), event.player.entity()));
         }
     }
