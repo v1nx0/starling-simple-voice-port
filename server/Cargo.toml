@@ -1,0 +1,16 @@
+[package]
+name = "mod-voicechat-server-lan"
+version = "0.5.2"
+edition = "2024"
+
+[dependencies]
+sunrise-mod-api = { path = ".sunrise/sdk/api/crates/sunrise-mod-api" }
+log = "0.4"
+# Used directly for protocol 18's AES-CBC.
+aes = "0.8"
+getrandom = "0.2"
+hmac = "0.12"
+sha2 = "0.10"
+uuid = "1"
+# Not on the build service, which has no network: carried in vendor/, as in ../client.
+aes-gcm = { path = "vendor/aes-gcm" }

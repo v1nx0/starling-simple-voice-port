@@ -1,0 +1,17 @@
+id = "voicechat_server_lan"
+name = "Voice Chat (server + LAN, Simple Voice Chat compatible)"
+version = "0.5.2"
+description = "Voice chat in the worlds you open to LAN from Starling. Players join with this port's client mod or the Simple Voice Chat client mod (2.4 to 2.7)."
+authors = ["v1nx0"]
+license = "MIT AND BSD-3-Clause AND Apache-2.0"
+homepage = "https://github.com/v1nx0/starling-simple-voice-port"
+issues = "https://github.com/v1nx0/starling-simple-voice-port/issues"
+api = "0.2"
+# Server only: players who join need just a voice chat client mod.
+side = "server"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+# The same build as ../client.
+sunrise = "814d486a73389a36d02a4e5b1e04e43edd13a439"
