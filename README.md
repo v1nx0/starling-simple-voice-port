@@ -1,3 +1,5 @@
+<p align="center"><img src="client/page/banner.png" alt="Simple Voice Port: talk to players near you in Starling"></p>
+
 # Starling Simple Voice Port
 
 An unofficial voice chat client for [Starling](https://github.com/JuanLuci/starling), the Minecraft launcher for Android. You talk to players near you on servers that run [Simple Voice Chat](https://github.com/henkelmax/simple-voice-chat).
