@@ -174,7 +174,7 @@ pub struct Session {
     pub init: InitData,
     pub shared: Arc<Shared>,
     pub mixer: Arc<Mutex<Mixer>>,
-    socket: Arc<UdpSocket>,
+    socket: Arc<Mutex<Arc<UdpSocket>>>,
     secret: Arc<Secret>,
     speakers: Arc<Mutex<HashMap<Uuid, Speaker>>>,
     mic_tx: SyncSender<Vec<f32>>,
@@ -208,9 +208,7 @@ pub fn spatial_gain(listener: [f64; 3], yaw: f32, src: [f64; 3], max: f32, pan: 
 impl Session {
     /// Opens the UDP socket and starts the network and microphone threads.
     pub fn connect(init: InitData, addr: SocketAddr, mic: MicSettings) -> std::io::Result<Self> {
-        let socket = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
-        socket.connect(addr)?;
-        socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let socket = open_socket(addr)?;
         let shared = Arc::new(Shared::new(mic));
         let (mic_tx, mic_rx) = mpsc::sync_channel(8);
         let s = Self {
@@ -218,7 +216,7 @@ impl Session {
             init,
             shared,
             mixer: Arc::default(),
-            socket: Arc::new(socket),
+            socket: Arc::new(Mutex::new(socket)),
             speakers: Arc::default(),
             mic_tx,
         };
@@ -227,6 +225,13 @@ impl Session {
         let mic_side = s.handle();
         std::thread::Builder::new().name("VoiceChatMicrophoneThread".into()).spawn(move || mic_side.run_microphone(mic_rx))?;
         Ok(s)
+    }
+
+    /// Starts the connection over at `addr` with the same secret, on a new socket: the old one can
+    /// be tied to a network the phone has left. The sound devices and a recording go on.
+    pub fn reconnect(&self, addr: SocketAddr) -> std::io::Result<()> {
+        *self.socket.lock().unwrap_or_else(|e| e.into_inner()) = open_socket(addr)?;
+        Ok(())
     }
 
     fn handle(&self) -> Handle {
@@ -331,6 +336,13 @@ impl Drop for Session {
     }
 }
 
+fn open_socket(addr: SocketAddr) -> std::io::Result<Arc<UdpSocket>> {
+    let socket = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+    socket.connect(addr)?;
+    socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+    Ok(Arc::new(socket))
+}
+
 /// A datagram from the voice server, or why it can't be read.
 fn open_packet(datagram: &[u8], secret: &Secret, cbc: bool, no_channel_ids: bool) -> Result<VoicePacket, String> {
     let r = &mut Reader::new(datagram);
@@ -348,12 +360,16 @@ struct Handle {
     init: InitData,
     shared: Arc<Shared>,
     mixer: Arc<Mutex<Mixer>>,
-    socket: Arc<UdpSocket>,
+    socket: Arc<Mutex<Arc<UdpSocket>>>,
     secret: Arc<Secret>,
     speakers: Arc<Mutex<HashMap<Uuid, Speaker>>>,
 }
 
 impl Handle {
+    fn socket(&self) -> Arc<UdpSocket> {
+        self.socket.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn send(&self, p: &VoicePacket) {
         self.send_plain(&p.encode());
     }
@@ -361,7 +377,7 @@ impl Handle {
     fn send_plain(&self, plain: &[u8]) {
         let mut w = Writer::default();
         w.u8(MAGIC_BYTE).uuid(&self.init.connection_id).byte_array(&if self.init.cbc { self.secret.encrypt_cbc(plain) } else { self.secret.encrypt(plain) });
-        if let Err(e) = self.socket.send(&w.0) {
+        if let Err(e) = self.socket().send(&w.0) {
             log::debug!("Voice packet not sent: {e}");
         }
     }
@@ -372,7 +388,15 @@ impl Handle {
         let mut last_try: Option<Instant> = None;
         let mut buf = vec![0u8; 4096];
         let (mut unreadable, mut logged) = (0u64, None::<Instant>);
+        let mut socket = self.socket();
         while !sh.closed.load(Relaxed) {
+            let now = self.socket();
+            if !Arc::ptr_eq(&socket, &now) {
+                // `reconnect`: a new address of ours, so the server's old answers don't count.
+                (socket, nonce, last_try) = (now, None, None);
+                sh.authenticated.store(false, Relaxed);
+                sh.connected.store(false, Relaxed);
+            }
             if !sh.connected.load(Relaxed) && last_try.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
                 last_try = Some(Instant::now());
                 match nonce {
@@ -388,7 +412,7 @@ impl Handle {
                     Some(nonce) => self.send(&VoicePacket::ConnectionCheck { nonce }),
                 }
             }
-            let Ok(n) = self.socket.recv(&mut buf) else { continue };
+            let Ok(n) = socket.recv(&mut buf) else { continue };
             let packet = match open_packet(&buf[..n], &self.secret, self.init.cbc, self.init.no_channel_ids) {
                 Ok(p) => p,
                 Err(why) => {
@@ -1007,6 +1031,21 @@ mod version_tests {
             until("sound not heard", &|| session.audio_level(channel) > -60.0);
             assert!(session.category_level("music", |_| false) > -60.0, "{version}");
         }
+
+        // Starting over: from another port of ours, with the same secret.
+        session.reconnect(server.local_addr().unwrap()).unwrap();
+        until("still connected", &|| !session.is_connected());
+        let again = loop {
+            let (auth, from) = next(0x5);
+            if from != to {
+                break (auth, from);
+            }
+        };
+        assert_eq!(again.0, auth, "{version}");
+        send(&if new { [&[0x6][..], &nonce].concat() } else { vec![0x6] }, again.1);
+        next(0x9);
+        send(&[0xA], again.1);
+        until("not connected again", &|| session.is_connected());
     }
 }
 

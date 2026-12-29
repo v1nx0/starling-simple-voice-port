@@ -116,8 +116,15 @@ struct Client {
     /// How many voices were heard since the last status line, and when that was.
     heard_count: u32,
     status_at: Option<std::time::Instant>,
-    /// When the voice server was first contacted, until it answers or that's logged as failed.
-    contacted_at: Option<std::time::Instant>,
+    /// What the server's secret said, and the address the game was joined by: kept to connect again.
+    voice: Option<(InitData, String)>,
+    /// How many times the voice server was tried since voice last worked, and the last try.
+    attempt: u32,
+    tried_at: Option<std::time::Instant>,
+    /// Chat said that voice can't connect: say so when it does.
+    told_down: bool,
+    /// The server listens on voice chat channels.
+    offers_voice: bool,
     /// Channels with a packet we couldn't read, each logged once per server.
     unreadable: Vec<String>,
     /// The player the held quick volume key stays on, and whether the key was held last frame.
@@ -126,7 +133,7 @@ struct Client {
     /// When the quick volume wheel last logged that it found nobody.
     quick_volume_logged: Option<std::time::Instant>,
     /// The voice server's address, looked up off the game thread: a slow lookup froze the game.
-    connecting: Option<std::sync::mpsc::Receiver<(InitData, std::net::SocketAddr)>>,
+    connecting: Option<std::sync::mpsc::Receiver<std::net::SocketAddr>>,
     /// A finger held the talk button last tick.
     talk_pressed: bool,
     /// And the menu button.
@@ -134,8 +141,6 @@ struct Client {
     mic_permission: MicPermission,
     /// The window had focus last tick.
     was_focused: bool,
-    /// The voice connection dropped: joining voice again isn't joining a world.
-    dropped: bool,
     /// Our muted/disabled state went to the server since connecting.
     state_sent: bool,
     /// The toggle keys' state last tick: a toggle fires once per press, not per auto-repeat.
@@ -231,12 +236,13 @@ impl Client {
             log::info!("Voice connection closed");
         }
         self.heard.clear();
-        (self.heard_count, self.status_at, self.contacted_at) = (0, None, None);
+        (self.heard_count, self.status_at) = (0, None);
+        (self.voice, self.attempt, self.tried_at) = (None, 0, None);
         self.state_sent = false;
     }
     fn reset(&mut self) {
         self.stop();
-        self.dropped = false;
+        (self.told_down, self.offers_voice) = (false, false);
         self.requested = false;
         self.last_request = None;
         self.joined_at = None;
@@ -259,14 +265,8 @@ impl Client {
         const STATUS: std::time::Duration = std::time::Duration::from_secs(60);
         let (Some(s), Some(cfg)) = (&self.session, &self.config) else { return };
         if !s.is_connected() {
-            if self.contacted_at.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(10)) {
-                self.contacted_at = None;
-                let step = if s.shared.authenticated.load(Relaxed) { "accepted us but never confirmed the connection" } else { "doesn't answer (UDP blocked, or a wrong secret or format)" };
-                log::warn!("No voice connection after 10 s: the voice server {step}");
-            }
             return;
         }
-        self.contacted_at = None;
         let now: HashMap<Uuid, u32> = s.channel_debug().into_iter().map(|(id, _)| (id, self.heard.get(&id).map_or(0, |t| t.saturating_add(1)))).collect();
         // Half a second in: by then its volume is set and the speaker is in the world.
         for (id, _) in now.iter().filter(|(_, ticks)| **ticks == 10) {
@@ -286,20 +286,69 @@ impl Client {
         }
     }
 
-    /// The voice server went silent: start over, but it still has us in our group.
-    fn timed_out(&mut self) {
-        let group = self.group;
-        self.reset();
-        self.group = group;
-        self.dropped = true;
-    }
-
-    /// `mute_on_join`, but not for a voice connection that only dropped and came back.
     fn mute_on_join(&mut self) {
-        let dropped = std::mem::take(&mut self.dropped);
-        if let Some(cfg) = self.config.as_mut().filter(|c| c.mute_on_join && !dropped) {
+        if let Some(cfg) = self.config.as_mut().filter(|c| c.mute_on_join) {
             cfg.set_muted(true);
         }
+    }
+
+    /// Voice is wanted and down: try again, for as long as we're in this world. The server gives
+    /// one secret per stay, so nothing here may give up on it. Each try looks the address up
+    /// another way (`srv::target`) and opens a new socket. True: ask the server for a new secret
+    /// too, which it gives only if it forgot ours (it timed us out, or voice chat was restarted).
+    fn keep_connected(&mut self) -> bool {
+        let Some((init, game_host)) = &self.voice else { return false };
+        if self.session.as_ref().is_some_and(|s| s.is_connected() && !s.timed_out()) {
+            self.attempt = 0;
+            if std::mem::take(&mut self.told_down) {
+                log::info!("Voice is connected again");
+                crate::audio::ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push(("message.voicechat.connected_again", String::new()));
+            }
+            return false;
+        }
+        if self.tried_at.is_some_and(|t| t.elapsed() < RECONNECT) {
+            return false;
+        }
+        let attempt = self.attempt;
+        if attempt == 0 && self.session.is_some() {
+            log::info!("Voice connection timed out; reconnecting");
+        }
+        if attempt == 1 && !self.told_down {
+            self.told_down = true;
+            let step = match &self.session {
+                None => "has no address we could look up",
+                Some(s) if s.shared.authenticated.load(Relaxed) => "accepted us but never confirmed the connection",
+                Some(_) => "doesn't answer (UDP blocked, or a wrong address, secret or format)",
+            };
+            log::warn!("No voice connection after 10 s: the voice server {step}. Trying again every 10 s");
+            crate::audio::ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push(("message.voicechat.no_answer", String::new()));
+        }
+        let (voice_host, port) = init.voice_address(split_host_port(game_host).0);
+        // The server named no voice host of its own: it is where the game connected.
+        let at_game = init.voice_address("").0.is_empty();
+        let game_host = game_host.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Off the game thread: a slow lookup froze the game.
+        let lookup = move || {
+            let voice_host = at_game.then(|| crate::srv::target(&game_host, attempt)).flatten().unwrap_or(voice_host);
+            // A name with several addresses: one can be unreachable from here (IPv6), so each gets its turn.
+            let turn = if at_game { attempt / 3 } else { attempt } as usize;
+            match (voice_host.as_str(), port).to_socket_addrs().map(|a| a.collect::<Vec<_>>()).map(|a| a.get(turn % a.len().max(1)).copied()) {
+                Ok(Some(addr)) => drop(tx.send(addr)),
+                Ok(None) => log::error!("The voice server {voice_host}:{port} has no address"),
+                Err(e) => log::error!("Can't resolve the voice server {voice_host}:{port}: {e}"),
+            }
+        };
+        // A lookup still going is waited for: starting over each time, a slow one never got to answer.
+        if self.connecting.is_none() {
+            match std::thread::Builder::new().name("VoiceChatLookup".into()).spawn(lookup) {
+                Ok(_) => self.connecting = Some(rx),
+                Err(e) => log::error!("Voice server lookup not started: {e}"),
+            }
+        }
+        self.tried_at = Some(std::time::Instant::now());
+        self.attempt = attempt.saturating_add(1);
+        attempt % 3 == 0 && (attempt > 0 || self.session.is_some())
     }
 
     /// Connects once the voice server's address is known.
@@ -310,14 +359,19 @@ impl Client {
             found => found.ok(),
         };
         self.connecting = None;
-        let (Some((init, addr)), Some(mic)) = (found, self.mic_settings()) else { return };
+        let (Some(addr), Some(mic), Some((init, _))) = (found, self.mic_settings(), self.voice.clone()) else { return };
         log::info!("Connecting to the voice server at {addr}");
+        if let Some(s) = &self.session {
+            if let Err(e) = s.reconnect(addr) {
+                log::error!("Voice connection failed: {e}");
+            }
+            return;
+        }
         match Session::connect(init, addr, mic) {
             Ok(s) => {
                 let cfg = self.config.as_ref().expect("mic_settings read it");
                 self.audio = Some(Audio::start(&cfg.microphone, &cfg.speaker, Some(s.mic_sender()), s.mixer.clone()));
                 self.session = Some(s);
-                self.contacted_at = Some(std::time::Instant::now());
             }
             Err(e) => log::error!("Voice connection failed: {e}"),
         }
@@ -433,8 +487,11 @@ fn start_mic_test(c: &mut Client) -> Option<(MicTest, Audio)> {
 /// A raw plugin-channel message, as a vanilla `custom_payload` packet: SVC's channels are plain
 /// plugin channels on any server (Paper, Fabric or Horizon), not Horizon-negotiated payloads.
 const SECRET_TRIES: u8 = 6;
-const LOOKUP_TRIES: u8 = 5;
 const SECRET_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+/// After `SECRET_TRIES`, on a server that showed it has voice chat.
+const SECRET_SLOW_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one try to reach the voice server gets.
+const RECONNECT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The protocols we speak, newest first: SVC 2.7, 2.6.x, 2.5.x, 2.4.x.
 const PROTOCOLS: [i32; 4] = [COMPATIBILITY_VERSION, 20, 18, 17];
 
@@ -469,7 +526,7 @@ fn request_secret(host: &mut dyn ClientHost, c: &mut Client, n: u8) {
     c.asked_version = version;
     send(host, &ToServer::RequestSecret { compatibility_version: version });
     c.last_request = Some((std::time::Instant::now(), n));
-    log::info!("Asked the server for the voice chat secret ({n}/{SECRET_TRIES}, compatibility version {version})");
+    log::info!("Asked the server for the voice chat secret (try {n}, compatibility version {version})");
 }
 
 fn send_raw(host: &mut dyn ClientHost, channel: &str, data: &[u8]) {
@@ -635,7 +692,7 @@ fn overlay_coloured(host: &mut dyn ClientHost, key: &str, colour: &str) {
 /// SVC's `ChatUtils.sendModErrorMessage`: "[Voice Chat] <red message>", the cause on hover.
 fn chat_error(host: &mut dyn ClientHost, key: &str, detail: &str) {
     let mut style = mod_api::text::TextStyle::default();
-    style.color = Some("red".into());
+    style.color = Some(if key == "message.voicechat.connected_again" { "green" } else { "red" }.into());
     if !detail.is_empty() {
         style.hover = Some(mod_api::text::TextHover::Text(Box::new(crate::screen::coloured(detail.to_owned(), "red"))));
     }
@@ -693,9 +750,6 @@ fn on_secret(host: &mut dyn ClientHost, data: &[u8]) {
     init.no_channel_ids = init.legacy && asked < 18;
     log::info!("Got the voice chat secret: voice server port {} (protocol {})", init.server_port, if init.legacy { asked.min(20) } else { COMPATIBILITY_VERSION });
     let game_host = host.client_session().client_server().and_then(|s| s.address).unwrap_or("127.0.0.1").to_owned();
-    let (voice_host, port) = init.voice_address(split_host_port(&game_host).0);
-    // The server named no voice host of its own: it is where the game connected.
-    let at_game = init.voice_address("").0.is_empty();
     with_client(|c| {
         c.stop();
         // An offline mic test would hold the microphone alongside the new connection.
@@ -714,28 +768,8 @@ fn on_secret(host: &mut dyn ClientHost, data: &[u8]) {
         if !c.config(host).onboarding_finished {
             set_up_hint(host);
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        c.connecting = Some(rx);
-        // The server sends its secret once: a phone's network failing one lookup would end voice
-        // until rejoining, so try a few times.
-        let lookup = move || {
-            let redirect = at_game.then(|| crate::srv::target(&game_host)).flatten();
-            if redirect.is_some() {
-                log::info!("The server's address leads to another host: looking for the voice server there");
-            }
-            let voice_host = redirect.unwrap_or(voice_host);
-            for n in 1..=LOOKUP_TRIES {
-                match (voice_host.as_str(), port).to_socket_addrs().map(|mut a| a.next()) {
-                    Ok(Some(addr)) => return drop(tx.send((init, addr))),
-                    Ok(None) => log::error!("The voice server {voice_host}:{port} has no address ({n}/{LOOKUP_TRIES})"),
-                    Err(e) => log::error!("Can't resolve the voice server {voice_host}:{port} ({n}/{LOOKUP_TRIES}): {e}"),
-                }
-                std::thread::sleep(std::time::Duration::from_secs(3));
-            }
-        };
-        if let Err(e) = std::thread::Builder::new().name("VoiceChatLookup".into()).spawn(lookup) {
-            log::error!("Voice server lookup not started: {e}");
-        }
+        c.voice = Some((init, game_host));
+        c.keep_connected();
     });
 }
 
@@ -977,6 +1011,9 @@ impl Hooks for VoicechatClientMod {
             let names = String::from_utf8_lossy(&p.data);
             let voice = names.split('\0').filter(|n| n.starts_with("voicechat:")).count();
             log::debug!("The server listens on {voice} voice chat channels");
+            if voice > 0 {
+                with_client(|c| c.offers_voice = true);
+            }
         }
         on_payload(host, p.channel, &p.data);
     }
@@ -995,6 +1032,9 @@ impl Hooks for VoicechatClientMod {
             let talking = touch_buttons(host, c);
             let near = std::mem::take(&mut c.near_players);
             c.poll_connecting();
+            if c.keep_connected() {
+                request_secret(host, c, 1);
+            }
             // A mouse button let go over another window is never reported: it would hold push to talk.
             let focused = host.window_focused();
             if std::mem::replace(&mut c.was_focused, focused) && !focused {
@@ -1015,8 +1055,15 @@ impl Hooks for VoicechatClientMod {
                 // first request goes out, and the answer never comes: ask again a few times.
                 request_secret(host, c, n + 1);
             } else if c.last_request.is_some_and(|(at, n)| !c.server_has_voice && n == SECRET_TRIES && at.elapsed() >= SECRET_RETRY) {
-                c.last_request = None;
+                c.last_request = (c.answered_version.is_some() || c.offers_voice).then(|| (std::time::Instant::now(), SECRET_TRIES + 1));
                 log::warn!("No voice chat secret after {SECRET_TRIES} tries: the server has no voice chat, or drops our packets");
+                if c.answered_version.is_some() {
+                    // It has voice chat: it named its version.
+                    chat_error(host, "message.voicechat.no_answer", "");
+                    c.told_down = true;
+                }
+            } else if c.last_request.is_some_and(|(at, n)| !c.server_has_voice && n > SECRET_TRIES && at.elapsed() >= SECRET_SLOW_RETRY) {
+                request_secret(host, c, SECRET_TRIES + 1);
             }
             for (key, detail) in std::mem::take(&mut *crate::audio::ERRORS.lock().unwrap_or_else(|e| e.into_inner())) {
                 // Not allowed yet: `mic_permission` asks, and says so if it is refused.
@@ -1231,11 +1278,6 @@ impl Hooks for VoicechatClientMod {
             for p in &sends {
                 send(host, p);
             }
-            if c.session.as_ref().is_some_and(Session::timed_out) {
-                log::info!("Voice connection timed out; reconnecting");
-                c.timed_out();
-                return;
-            }
             let (Some(mic), Some(cfg), Some(s)) = (c.mic_settings(), c.config.as_ref(), c.session.as_ref()) else { return };
             *s.shared.mic.lock().unwrap_or_else(|e| e.into_inner()) = mic;
             s.shared.set_keys(talking || held(host, "push_to_talk"), held(host, "whisper"));
@@ -1281,18 +1323,25 @@ impl Hooks for VoicechatClientMod {
             mod_api::text::TextContent::Literal(v) => protocol_of(v),
             _ => None,
         });
-        with_client(|c| {
+        let handled = with_client(|c| {
             // Unnamed: the next older protocol we speak.
-            let Some(version) = named.or_else(|| PROTOCOLS.iter().copied().find(|&v| v < c.asked_version)) else { return };
+            let Some(version) = named.or_else(|| PROTOCOLS.iter().copied().find(|&v| v < c.asked_version)) else {
+                // None is left: asking on would only repeat this line.
+                c.last_request = None;
+                return c.server_has_voice;
+            };
+            // Asked already: this answers an earlier request.
             if c.server_has_voice || version == c.asked_version {
-                return;
+                return true;
             }
             log::info!("The server speaks compatibility version {version}");
             c.answered_version = Some(version);
             let n = c.last_request.map_or(0, |(_, n)| n);
             request_secret(host, c, n + 1);
+            true
         });
-        Flow::Continue
+        // Nothing for the player to do: players read this line as a switch that never ended.
+        if handled { Flow::Cancel } else { Flow::Continue }
     }
 
     fn client_player_logging_out(&self, _: &mut dyn ClientHost, _: &mut ClientPlayerLoggingOutEvent) {
@@ -1591,19 +1640,74 @@ mod protocol_tests {
 mod group_tests {
     use super::*;
 
+    fn init(server_port: i32) -> InitData {
+        InitData { secret: [7; 16], connection_id: Uuid::nil(), server_port, player_uuid: Uuid::nil(), codec: crate::proto::Codec::Voip, mtu_size: 1275, voice_chat_distance: 48.0, keep_alive: 1000, groups_enabled: true, voice_host: String::new(), allow_recording: true, legacy: false, cbc: false, no_channel_ids: false }
+    }
+
     #[test]
-    fn the_group_survives_a_voice_timeout() {
+    fn a_silent_voice_server_is_tried_for_as_long_as_we_stay() {
+        let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let cfg = ClientConfig::load(&std::env::temp_dir().join("vc-silent-none.properties"));
+        let mut c = Client { config: Some(cfg), ..Default::default() };
+        assert!(!c.keep_connected(), "no secret: nothing to connect to");
+        c.voice = Some((init(server.local_addr().unwrap().port() as i32), "127.0.0.1".into()));
+        let mut ports = std::collections::HashSet::new();
+        for n in 0..40 {
+            // The first try is at once, and each later one only when its time has come.
+            assert_eq!(c.keep_connected(), n > 0 && n % 3 == 0, "try {n} asks for a new secret");
+            assert!(!c.keep_connected() && c.attempt == n + 1);
+            assert_eq!(c.told_down, n > 0, "said after the first try failed");
+            while c.connecting.is_some() {
+                c.poll_connecting();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            if n < 3 {
+                while !ports.insert(server.recv_from(&mut [0; 2048]).expect("a try reaches the server").1.port()) {}
+            }
+            c.tried_at = Some(std::time::Instant::now() - RECONNECT);
+        }
+        assert_eq!(ports.len(), 3, "a new socket each time");
+        // An address that can't be looked up is tried again too.
+        c.stop();
+        c.voice = Some((init(1), "no such host".into()));
+        for n in 0..4 {
+            c.keep_connected();
+            while c.connecting.is_some() {
+                c.poll_connecting();
+            }
+            assert!(c.session.is_none() && c.attempt == n + 1);
+            c.tried_at = Some(std::time::Instant::now() - RECONNECT);
+        }
+        c.reset();
+        assert!(!c.keep_connected() && c.voice.is_none() && !c.told_down, "leaving ends it");
+    }
+
+    #[test]
+    fn a_slow_lookup_is_waited_for() {
+        let mut c = Client { voice: Some((init(1), "127.0.0.1".into())), ..Default::default() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        c.connecting = Some(rx);
+        for _ in 0..3 {
+            c.tried_at = Some(std::time::Instant::now() - RECONNECT);
+            c.keep_connected();
+        }
+        assert!(tx.send(([127, 0, 0, 1], 1).into()).is_ok(), "the answer still has a reader");
+    }
+
+    #[test]
+    fn the_group_survives_a_new_secret() {
         let (me, group) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut c = Client::default();
         c.set_own(me);
         c.set_group(Some(group));
         // SVC 2.6.x sends no state of ours: the group we remember stays, with us in it.
-        c.timed_out();
+        c.stop();
         c.set_own(me);
         assert_eq!((c.group, c.states[&me].group), (Some(group), Some(group)));
         // Otherwise the server's word counts: moved to another group, or out of it, meanwhile.
         for now in [Some(Uuid::from_u128(3)), None] {
-            c.timed_out();
+            c.stop();
             c.states.insert(me, PlayerState { group: now, ..PlayerState::default_disconnected(me, "me") });
             c.set_own(me);
             assert_eq!(c.group, now);
@@ -1615,32 +1719,17 @@ mod group_tests {
     }
 
     #[test]
-    fn a_dropped_connection_saves_the_recording_and_does_not_mute() {
+    fn a_new_secret_saves_the_recording() {
         let dir = std::env::temp_dir().join(format!("vc-drop-{}", std::process::id()));
-        let mut cfg = ClientConfig::load(&dir.join("c.properties"));
-        (cfg.mute_on_join, cfg.muted) = (true, false);
+        let cfg = ClientConfig::load(&dir.join("c.properties"));
         let mut c = Client { config: Some(cfg), ..Default::default() };
-        let muted = |c: &mut Client| {
-            c.config.as_mut().unwrap().muted = false;
-            c.mute_on_join();
-            c.config.as_ref().unwrap().muted
-        };
-        assert!(muted(&mut c), "joining mutes");
-        c.timed_out();
-        assert!(!muted(&mut c), "reconnecting doesn't");
-        assert!(muted(&mut c), "the next join does");
-        c.timed_out();
-        c.reset();
-        assert!(muted(&mut c), "so does leaving while it was down");
-
-        let init = InitData { secret: [7; 16], connection_id: Uuid::nil(), server_port: 0, player_uuid: Uuid::nil(), codec: crate::proto::Codec::Voip, mtu_size: 1275, voice_chat_distance: 48.0, keep_alive: 1000, groups_enabled: true, voice_host: String::new(), allow_recording: true, legacy: false, cbc: false, no_channel_ids: false };
-        let s = Session::connect(init, "127.0.0.1:9".parse().unwrap(), c.mic_settings().unwrap()).unwrap();
+        let s = Session::connect(init(0), "127.0.0.1:9".parse().unwrap(), c.mic_settings().unwrap()).unwrap();
         let r = crate::record::Recorder::start(&dir, "", 9).unwrap();
         r.mono(Uuid::nil(), &[0.1; 960]);
         let folder = r.dir.clone();
         *s.shared.recorder.lock().unwrap() = Some(r);
         c.session = Some(s);
-        c.timed_out();
+        c.stop();
         let (saved, done) = c.saving.take().expect("saving");
         assert_eq!((saved, done.recv().unwrap()), (folder.clone(), Ok(())));
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);

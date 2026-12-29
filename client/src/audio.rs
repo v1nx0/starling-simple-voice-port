@@ -158,12 +158,12 @@ impl Mixer {
     }
 }
 
-/// A stream reported an error. On Windows any error ends the stream for good, with the device
+/// A stream reported an error. On Windows and Android any error ends the stream for good, with the device
 /// still listed (its sound format changed, say), so it must be opened again. Elsewhere only a
 /// lost device does; other errors pass.
 fn stream_failed(what: &str, e: &cpal::StreamError, broken: &AtomicBool) {
     log::warn!("{what} error: {e}");
-    if cfg!(windows) || matches!(e, cpal::StreamError::DeviceNotAvailable) {
+    if cfg!(any(windows, target_os = "android")) || matches!(e, cpal::StreamError::DeviceNotAvailable) {
         broken.store(true, Relaxed);
     }
 }
@@ -183,6 +183,8 @@ fn report(key: &'static str, detail: String) {
     ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push((key, detail));
 }
 
+const RETRY_SECONDS: u32 = 5;
+
 impl Audio {
     /// Opens the named devices (empty: the system defaults). Microphone frames go to `mic`; the
     /// speaker plays `mixer`; no `mic` opens only the speaker. A device that fails to open is
@@ -198,29 +200,52 @@ impl Audio {
             .spawn(move || {
                 let host = cpal::default_host();
                 let broken: [Arc<AtomicBool>; 2] = Default::default();
-                let open_mic = || {
+                // `told`: a retry of a device that stays unavailable is not reported again.
+                let open_mic = |told: bool| {
                     open_input(&host, &mic_name, mic.clone()?, broken[0].clone())
                         .map_err(|e| {
-                            log::warn!("Microphone unavailable: {e}");
-                            report("message.voicechat.microphone_unavailable", e.to_string());
+                            if !told {
+                                log::warn!("Microphone unavailable: {e}");
+                                report("message.voicechat.microphone_unavailable", e.to_string());
+                            }
                         })
                         .ok()
                 };
-                let open_speaker = || {
+                let open_speaker = |told: bool| {
                     open_output(&host, &speaker_name, mixer.clone(), broken[1].clone())
                         .map_err(|e| {
-                            log::warn!("Speaker unavailable: {e}");
-                            report("message.voicechat.speaker_unavailable", e.to_string());
+                            if !told {
+                                log::warn!("Speaker unavailable: {e}");
+                                report("message.voicechat.speaker_unavailable", e.to_string());
+                            }
                         })
                         .ok()
                 };
-                let mut input = open_mic();
-                let mut output = open_speaker();
+                let mut input = open_mic(false);
+                let mut output = open_speaker(false);
                 speaker_ok.store(output.is_some(), std::sync::atomic::Ordering::Relaxed);
                 // SVC's DeviceTracker: once a second, reopen a device that went away, or move
                 // to the system default or the chosen device when it changes or comes back.
                 let mut seen = [devices(&host, true), devices(&host, false)];
+                let mut seconds = 0u32;
                 while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(std::time::Duration::from_secs(1)) {
+                    // A device can fail to open while another app holds it, with the list unchanged.
+                    seconds = seconds.wrapping_add(1);
+                    if seconds % RETRY_SECONDS == 0 {
+                        if input.is_none() && mic.is_some() {
+                            input = open_mic(true);
+                            if input.is_some() {
+                                log::info!("Microphone available again");
+                            }
+                        }
+                        if output.is_none() {
+                            output = open_speaker(true);
+                            if output.is_some() {
+                                log::info!("Speaker available again");
+                                speaker_ok.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    }
                     for (i, is_input) in [(0, true), (1, false)] {
                         let now = devices(&host, is_input);
                         let failed = broken[i].swap(false, Relaxed);
@@ -236,10 +261,10 @@ impl Audio {
                         log::info!("{} changed or failed; reopening", if is_input { "Microphone" } else { "Speaker" });
                         if is_input {
                             drop(input.take()); // close the old stream before opening another
-                            input = open_mic();
+                            input = open_mic(false);
                         } else {
                             drop(output.take());
-                            output = open_speaker();
+                            output = open_speaker(false);
                             speaker_ok.store(output.is_some(), std::sync::atomic::Ordering::Relaxed);
                         }
                     }

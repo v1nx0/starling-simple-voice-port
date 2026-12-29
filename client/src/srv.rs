@@ -1,10 +1,52 @@
-//! Where a server name's `_minecraft._tcp` SRV record sends the game. SVC looks for the voice
-//! server where the game really connected; Starling tells a mod only the address as typed.
+//! Where the game really connected: SVC looks for the voice server there. Starling tells a mod only
+//! the address as typed, which can be another machine (a server name's `_minecraft._tcp` record).
 
-/// The host the game connected to when `address` was typed: another one if a record says so.
-pub fn target(address: &str) -> Option<String> {
-    let name = question(address)?;
-    target_in(&ask(&name)?)
+/// The host the game connected to when the name `address` was typed: its open connection says so,
+/// else the name's record. Another `attempt` trusts another one of the two first, or neither.
+/// `None` to use the address as typed, as for one that is already an IP.
+pub fn target(address: &str, attempt: u32) -> Option<String> {
+    let host = crate::proto::split_host_port(address).0;
+    if host.is_empty() || host == "localhost" || host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let connection = || game_server(&peers());
+    let record = || target_in(&ask(&question(address)?)?);
+    match attempt % 3 {
+        0 => connection().or_else(record),
+        1 => record().or_else(connection),
+        _ => None,
+    }
+}
+
+/// The game server among the open connections, if only one can be it: not this device, not a web
+/// service (accounts, skins).
+fn game_server(peers: &[std::net::SocketAddr]) -> Option<String> {
+    let mut ips = peers.iter().filter(|p| !matches!(p.port(), 80 | 443)).map(|p| p.ip().to_canonical()).filter(|ip| !ip.is_loopback());
+    let ip = ips.next()?;
+    ips.all(|other| other == ip).then(|| ip.to_string())
+}
+
+/// Where this process's open TCP connections lead.
+#[cfg(unix)]
+fn peers() -> Vec<std::net::SocketAddr> {
+    use std::os::fd::FromRawFd;
+    let Ok(files) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
+    files
+        .filter_map(|f| f.ok()?.file_name().to_str()?.parse().ok())
+        .filter_map(|fd| {
+            // SAFETY: never closed here, and only asked two questions: a file that isn't a socket,
+            // or was closed meanwhile, answers with an error.
+            let socket = std::mem::ManuallyDrop::new(unsafe { std::net::TcpStream::from_raw_fd(fd) });
+            // Only TCP has this option: the voice sockets are UDP.
+            socket.nodelay().ok()?;
+            socket.peer_addr().ok()
+        })
+        .collect()
+}
+
+#[cfg(not(unix))]
+fn peers() -> Vec<std::net::SocketAddr> {
+    Vec::new()
 }
 
 /// As Starling asks: only for a name, on the default port.
@@ -109,6 +151,38 @@ mod tests {
         assert_eq!(question("play.example.org.").as_deref(), Some("_minecraft._tcp.play.example.org"));
         assert!(asked("play.example.org:25565"));
         assert!(!["play.example.org:25570", "10.0.2.2", "[::1]:25565", "::1", "localhost", ""].into_iter().any(asked));
+    }
+
+    #[test]
+    fn the_games_connection_names_the_host() {
+        let server = |peers: &[&str]| game_server(&peers.iter().map(|p| p.parse().unwrap()).collect::<Vec<_>>());
+        assert_eq!(server(&["1.2.3.4:443", "127.0.0.1:9", "88.1.2.3:50203", "[::1]:7"]).as_deref(), Some("88.1.2.3"));
+        assert_eq!(server(&["[::ffff:88.1.2.3]:25565", "88.1.2.3:25565"]).as_deref(), Some("88.1.2.3"));
+        assert_eq!(server(&["[2a01::5]:25565"]).as_deref(), Some("2a01::5"));
+        // Two that can be it, or none: the record decides.
+        assert_eq!(server(&["88.1.2.3:25565", "88.1.2.4:25565"]), None);
+        assert_eq!(server(&["1.2.3.4:443", "127.0.0.1:25565"]), None);
+        assert!(["10.0.2.2:25565", "[::1]", "localhost", ""].into_iter().all(|a| target(a, 0).is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_connections_are_found_and_stay_open() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let udp_to = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        udp.connect(udp_to.local_addr().unwrap()).unwrap();
+        assert!(!peers().contains(&at));
+        let mut game = std::net::TcpStream::connect(at).unwrap();
+        let mut server = listener.accept().unwrap().0;
+        assert!(peers().contains(&at));
+        assert!(!peers().contains(&udp_to.local_addr().unwrap()));
+        game.write_all(b"x").unwrap();
+        server.read_exact(&mut [0]).unwrap();
+        drop(game);
+        assert!(!peers().contains(&at));
     }
 
     #[test]
